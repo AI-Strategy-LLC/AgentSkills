@@ -29,4 +29,6 @@ description=$(meta_top "$meta" description)
 
 printf -- '---\nname: %s\ndescription: %s\n---\n\n' "$name" "$description"
 cat "$body"
+# goose refuses a delegation made from inside a subagent.
+printf '\n\n## Running under goose\n\nYou cannot delegate from inside a subagent. Where these instructions hand work to another agent, do that work yourself, in this context.\n'
 inline_references "$base"

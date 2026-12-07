@@ -271,8 +271,15 @@ fi
 For each entry in prune (per CLI):
 
 ```bash
-# Skill (Claude only)
+# Skill (Claude)
 rm -rf "$root/skills/<name>"
+
+# Skill (pi, goose) — shared directory: remove only if neither CLI's manifest
+# entry still selects this skill
+rm -rf "<repo>/.agents/skills/<name>"
+
+# Skill (crush)
+rm -rf "<repo>/.crush/skills/<name>"
 
 # Agent (flat)
 rm -f "$root/agents/<name>.$ext"

@@ -715,6 +715,44 @@ kilo_defensive_setup() {
 }
 
 # ---- manifest I/O ---------------------------------------------------------
+# CLIs recorded in a manifest, space separated.
+manifest_clis() {
+    awk '/"clis":/ { sub(".*\\[",""); sub("\\].*",""); gsub(/[",]/," "); print; exit }' "$1"
+}
+
+# One CLI's block from the "installed" map, without its trailing comma.
+manifest_block() {
+    awk -v cli="$2" '
+        $0 ~ "^    \""cli"\": *[{]" { in_cli=1 }
+        in_cli && /^    }/ { print "    }"; exit }
+        in_cli { print }
+    ' "$1"
+}
+
+# Drop CLIs from the manifest after a partial uninstall, so a later uninstall
+# does not treat them as still using a shared skills directory.
+manifest_drop_clis() {
+    local mpath="$1" drop="$2" keep="" list="" blocks="" c
+    for c in $(manifest_clis "$mpath"); do
+        case " $drop " in *" $c "*) ;; *) keep="${keep:+$keep }$c" ;; esac
+    done
+    [ -n "$keep" ] || { rm -f "$mpath"; return 0; }
+    for c in $keep; do
+        list="${list:+$list,}\"$c\""
+        blocks="${blocks:+$blocks,
+}$(manifest_block "$mpath" "$c")"
+    done
+    {
+        awk -v list="$list" '
+            /"clis":/ { sub("\\[.*\\]", "[" list "]") }
+            { print }
+            /^  "installed": *[{]/ { exit }
+        ' "$mpath"
+        printf '%s\n  }\n}\n' "$blocks"
+    } > "$mpath.tmp"
+    mv "$mpath.tmp" "$mpath"
+}
+
 write_manifest() {
     local resolved_sha="$1"
     local src_skills="$STAGE/src/skills/global-scope"
@@ -769,6 +807,19 @@ write_manifest() {
         blocks="$blocks    }$trailing_comma\n"
     done
 
+    # Keep the record of CLIs installed by earlier runs. Without it, uninstall
+    # cannot see that they still use a shared skills directory.
+    local all_clis="$CLIS"
+    if [ -f "$mpath.old" ]; then
+        for cli in $(manifest_clis "$mpath.old"); do
+            case " $all_clis " in *" $cli "*) continue ;; esac
+            local old_block; old_block=$(manifest_block "$mpath.old" "$cli")
+            [ -n "$old_block" ] || continue
+            all_clis="$all_clis $cli"
+            blocks="${blocks%\\n},\n$old_block\n"
+        done
+    fi
+
     # Counter-patterns extras block. Omit groups that aren't installed so
     # uninstall can use presence-of-target as the "should remove" signal.
     local extras_block=""
@@ -810,7 +861,7 @@ write_manifest() {
         printf '  "installer_version": 4,\n'
         printf '  "clis": ['
         local first=1
-        for cli in $CLIS; do
+        for cli in $all_clis; do
             if [ "$first" = 1 ]; then first=0; else printf ','; fi
             printf '"%s"' "$cli"
         done
@@ -1002,16 +1053,10 @@ uninstall() {
         fi
     fi
 
-    # If uninstalling everything, delete the manifest. Otherwise rewrite it
-    # with the remaining CLIs.
     if [ -z "$FOR_LIST" ]; then
         rm -f "$mpath"
     else
-        # Simplest path: regenerate manifest by dropping --for CLIs from "clis"
-        # and deleting their blocks. For now, prompt the user to re-run
-        # install without --for to cleanly regenerate; the manifest is left
-        # stale with the removed CLI's lists pointing at now-deleted files.
-        echo "Note: manifest still lists uninstalled CLIs. Re-run install to regenerate."
+        manifest_drop_clis "$mpath" "$target_clis"
     fi
     echo "Removed."
 }

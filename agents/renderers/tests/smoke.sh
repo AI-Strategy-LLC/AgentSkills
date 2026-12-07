@@ -128,6 +128,7 @@ grep -q '^description: "' <<<"$out" || fail "goose: missing description"
 ! grep -q '^tools:' <<<"$out" || fail "goose: must not emit tools"
 grep -q '^## Step 1 — Gather' <<<"$out" || fail "goose: body missing"
 out=$("$renderers/goose.sh" "$renderers/../base/global-scope/deep-review")
+grep -q '^## Running under goose$' <<<"$out" || fail "goose: missing no-nesting instruction"
 grep -q '^## Bundled references (inlined)$' <<<"$out" || fail "goose: references not inlined"
 
 out=$("$renderers/codex.sh" "$base")
