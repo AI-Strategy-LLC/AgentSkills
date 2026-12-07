@@ -120,6 +120,16 @@ if command -v pi >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
     fi
 fi
 
+# goose: name + description only. `model:` aliases are not goose model IDs.
+out=$("$renderers/goose.sh" "$base")
+grep -q '^name: branch-review$' <<<"$out" || fail "goose: missing name"
+grep -q '^description: "' <<<"$out" || fail "goose: missing description"
+! grep -q '^model:' <<<"$out" || fail "goose: must not emit model"
+! grep -q '^tools:' <<<"$out" || fail "goose: must not emit tools"
+grep -q '^## Step 1 — Gather' <<<"$out" || fail "goose: body missing"
+out=$("$renderers/goose.sh" "$renderers/../base/global-scope/deep-review")
+grep -q '^## Bundled references (inlined)$' <<<"$out" || fail "goose: references not inlined"
+
 out=$("$renderers/codex.sh" "$base")
 grep -q '^name = "branch-review"$' <<<"$out" || fail "codex: missing name"
 # `model` is intentionally NOT emitted — Codex expects OpenAI model IDs, not
