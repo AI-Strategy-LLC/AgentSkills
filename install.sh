@@ -68,7 +68,7 @@ fi
 REPO="${AGENT_SKILLS_REPO:-AI-Strategy-LLC/AgentSkills}"
 REF="${AGENT_SKILLS_REF:-release}"
 DEST="${AGENT_SKILLS_DEST:-}"                         # unset = each CLI uses its native root
-FOR_LIST="${AGENT_SKILLS_FOR:-}"                      # CSV: claude,opencode,kilo,codex,agy,pi,cursor,crush,hermes
+FOR_LIST="${AGENT_SKILLS_FOR:-}"                      # CSV: claude,opencode,kilo,codex,agy,pi,cursor,crush,hermes,goose
 FROM_LOCAL="${AGENT_SKILLS_FROM:-}"                   # local path to source tree (skips fetch)
 ACTION="install"
 ASSUME_YES=0
@@ -83,7 +83,7 @@ CP_EXPLICIT=0                                          # user passed at least on
 
 MANIFEST_NAME="installer-manifest.json"
 
-SUPPORTED_CLIS="claude opencode kilo codex agy pi cursor crush hermes"
+SUPPORTED_CLIS="claude opencode kilo codex agy pi cursor crush hermes goose"
 
 # ---- usage ----------------------------------------------------------------
 usage() {
@@ -104,6 +104,7 @@ Required:
                         cursor     → ~/.cursor/     (rules-as-MDC; see CLAUDE.md)
                         crush      → ~/.config/crush/ (skills only — Crush agents live in crush.json)
                         hermes     → ~/.hermes/     (skills only — Hermes delegates via delegate_task, no agent files)
+                        goose      → ~/.agents/     (skills and agents)
                       If omitted, a TTY prompt asks multi-select. In non-TTY
                       mode (e.g. pipe into sh -c) --for is required.
 
@@ -222,6 +223,8 @@ cli_root() {
         cursor)   printf '%s/.cursor' "$HOME" ;;
         crush)    printf '%s/crush' "${XDG_CONFIG_HOME:-$HOME/.config}" ;;
         hermes)   printf '%s/.hermes' "$HOME" ;;
+        # goose reads ~/.agents/agents/ on every OS.
+        goose)    printf '%s/.agents' "$HOME" ;;
         *) die "unknown CLI: $cli" ;;
     esac
 }
@@ -287,7 +290,7 @@ cli_skills_dir() {
     local cli="$1" bucket
     case "$cli" in
         claude)                                 bucket=".claude/skills" ;;
-        opencode|kilo|codex|pi|cursor)          bucket=".agents/skills" ;;
+        opencode|kilo|codex|pi|cursor|goose)          bucket=".agents/skills" ;;
         # Antigravity reads ~/.gemini/antigravity-cli/skills/ AND ~/.gemini/
         # skills/ AND (per its docs) ~/.agents/skills/ — but the last one
         # currently doesn't surface skills in practice. Pin to the agy-
@@ -348,6 +351,7 @@ prompt_for_clis() {
         echo "  7) cursor    → ~/.cursor/                   (rules-as-MDC)"
         echo "  8) crush     → ~/.config/crush/             (skills only)"
         echo "  9) hermes    → ~/.hermes/                   (skills only)"
+        echo "  10) goose    → ~/.agents/"
         printf 'Enter comma-separated numbers or names (e.g. "1,2" or "claude,opencode"): '
     } > "$tty"
     local ans; ans=$(tty_read) || return 1
@@ -367,7 +371,8 @@ prompt_for_clis() {
             7) mapped="${mapped:+$mapped,}cursor" ;;
             8) mapped="${mapped:+$mapped,}crush" ;;
             9) mapped="${mapped:+$mapped,}hermes" ;;
-            claude|opencode|kilo|codex|agy|pi|cursor|crush|hermes) mapped="${mapped:+$mapped,}$t" ;;
+            10) mapped="${mapped:+$mapped,}goose" ;;
+            claude|opencode|kilo|codex|agy|pi|cursor|crush|hermes|goose) mapped="${mapped:+$mapped,}$t" ;;
             *) echo "ignored: $t" > "$tty" ;;
         esac
     done
@@ -515,7 +520,7 @@ agent_is_dir_form() {
 # cite files that, from its point of view, do not exist.
 cli_uses_flat_only() {
     case "$1" in
-        opencode|kilo|agy|cursor|pi) return 0 ;;
+        opencode|kilo|agy|cursor|pi|goose) return 0 ;;
         *) return 1 ;;
     esac
 }
