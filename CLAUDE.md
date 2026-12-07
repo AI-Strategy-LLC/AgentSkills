@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-A collection of **multi-CLI AI skills and agents** for Claude Code, OpenCode, Kilo Code, OpenAI Codex, Antigravity CLI (`agy`), Pi, Cursor, Crush, and Hermes Agent (skills only). Skills (stateless step-by-step guides surfaced by description) live under `skills/`; agents (isolated-context subprocesses) live under `agents/`. Each agent is authored once in a CLI-agnostic base form and rendered to each CLI's native format at install time.
+A collection of **multi-CLI AI skills and agents** for Claude Code, OpenCode, Kilo Code, OpenAI Codex, Antigravity CLI (`agy`), Pi, Cursor, Crush, goose, and Hermes Agent (skills only). Skills (stateless step-by-step guides surfaced by description) live under `skills/`; agents (isolated-context subprocesses) live under `agents/`. Each agent is authored once in a CLI-agnostic base form and rendered to each CLI's native format at install time.
 
 Both trees are split into **`global-scope/`** (user-level, installed once per CLI into each CLI's global directory — available in every repo) and **`repo-scope/`** (per-repo, installed by `skill-sync` into each CLI's per-repo directory only when the toolchain matches).
 
@@ -18,7 +18,7 @@ agents/
   base/              # canonical, CLI-agnostic agent source (body + metadata.yaml)
     global-scope/
     repo-scope/
-  renderers/         # per-CLI transformers: claude.sh, opencode.sh, kilo.sh, agy.sh, codex.sh
+  renderers/         # per-CLI transformers: claude.sh, opencode.sh, kilo.sh, agy.sh, codex.sh, goose.sh
                      # + codex-agents-md.sh for the Codex AGENTS.md inventory
 install.sh           # per-CLI installer with --for <cli>[,<cli>...]
 CLAUDE.md            # this file
@@ -39,6 +39,7 @@ A paired stub and agent live in matching scopes — if the stub is global, the a
 | Antigravity CLI (`agy`) | `~/.gemini/antigravity-cli/agents/` (nests under `~/.gemini/`) | `~/.gemini/antigravity-cli/skills/` (also reads `~/.gemini/skills/`; the docs claim `~/.agents/skills/` works but it currently doesn't surface) | `<repo>/.gemini/antigravity-cli/` (extrapolated; unverified) | `<name>.md` (MD + YAML) | frontmatter `name:` |
 | Pi (pi.dev) | `~/.pi/agent/agents/` *(needs the subagent extension)* | `~/.agents/skills/` (shared) | `<repo>/.pi/` and `<repo>/.agents/skills/` | `<name>.md` (MD + YAML) | frontmatter `name:` |
 | Cursor | `~/.cursor/agents/` | `~/.agents/skills/` (shared) | `<repo>/.cursor/` | `<name>.mdc` (MDC + YAML) | filename |
+| goose | `~/.agents/agents/` | `~/.agents/skills/` (shared) | `<repo>/.goose/` and `<repo>/.agents/skills/` | `<name>.md` (MD + YAML) | frontmatter `name:` |
 | Hermes Agent | — *(no file-based agents; uses `delegate_task`)* | `~/.hermes/skills/` | — *(none; skipped by `skill-sync`)* | `SKILL.md` only | frontmatter `name:` |
 | Crush | — *(no subagents)* | `~/.config/agents/skills/` (XDG-shared) | `<repo>/.crush/` and `<repo>/.agents/skills/` | `SKILL.md` only | frontmatter `name:` |
 
@@ -51,7 +52,7 @@ The installer (`install.sh --for <cli>[,<cli>...]`) and `skill-sync` both accept
 **Skill placement (strategy A — single canonical location per scan-group, lean on cross-scan):** Five dedup buckets exist:
 
 - `~/.claude/skills/` — Claude Code only (it doesn't scan the cross-CLI paths).
-- `~/.agents/skills/` — OpenCode, Kilo, Codex, Pi, Cursor (HOME-dot-prefixed cross-CLI compat path).
+- `~/.agents/skills/` — OpenCode, Kilo, Codex, Pi, Cursor, goose (HOME-dot-prefixed cross-CLI compat path).
 - `~/.config/agents/skills/` — Crush (XDG-rooted cross-CLI path per Crush's `GlobalSkillsDirs()`; Crush does not scan `~/.agents/skills/`).
 - `~/.hermes/skills/` — Hermes Agent (scans it recursively; it reads `~/.agents/skills/` only if `skills.external_dirs` in `~/.hermes/config.yaml` lists it, so we pin to the native path).
 - `~/.gemini/antigravity-cli/skills/` — Antigravity (`agy`). Antigravity's docs claim `~/.agents/skills/` works as a cross-CLI shared location but in practice it currently doesn't surface; pin to the agy-specific path until Google fixes that bug. When fixed, fold `agy` back into the `~/.agents/skills/` bucket.
@@ -76,6 +77,8 @@ Four Pi-specific rendering constraints, each verified against Pi's loader (`exam
 **Flat-only agent shape for OpenCode / Kilo / Antigravity.** Those three CLIs recursively scan their `agents/` directory and register every `.md` file as an agent — including bundled `references/*.md`, which then surface as broken namespaced agents. To avoid that, the renderers for those CLIs **inline bundled references into the agent body** (via `_lib.sh::inline_references`) and the installer always writes them as flat `<name>.md` files. Claude and Codex preserve directory form because they don't have the same scanning trap.
 
 **Antigravity inherited the retired Gemini CLI's agent engine.** The Gemini CLI is no longer a supported target (its renderer was removed); Antigravity replaces it. Antigravity still shares that engine's frontmatter schema, tool-name registry (`run_shell_command`, `read_file`, `replace`, `grep_search`, `glob`, `activate_skill`, `invoke_agent`, …), and template-placeholder validator. The `tools_for_agy` and `agy_escape_placeholders` helpers in `_lib.sh` encode those rules for `agents/renderers/agy.sh`.
+
+**goose.** Agents render to `~/.agents/agents/<name>.md` (goose's documented global location, same path on every OS) with `name` and `description` only, always flat with references inlined. goose also reads `~/.claude/agents/`, where `model:` carries Claude aliases; per goose's source the `~/.agents/agents/` copy of the same name takes precedence. Limits: subagents cannot nest (`deep-review` works its axes inline when run as a subagent); there is no per-agent tool restriction, so "read-only" is by prompt only; goose docs say subagents are disabled in manual and smart approval modes.
 
 **Hermes Agent is skills-only.** Hermes (NousResearch, `~/.hermes/`) spawns subagents at runtime through its built-in `delegate_task` tool; it has no file-based agent definitions, so `cli_has_agents hermes` returns false and thin-stub skills degrade to running the agent's steps inline (same as Crush). Skills install to `~/.hermes/skills/` (Hermes walks it recursively for `SKILL.md`). Per-repo: Hermes has no project skills dir, so `skill-sync` skips it.
 

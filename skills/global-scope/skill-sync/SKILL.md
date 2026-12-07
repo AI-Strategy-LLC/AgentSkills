@@ -1,6 +1,6 @@
 ---
 name: skill-sync
-description: "Provision a repo's per-CLI agent and skill directories (.claude/, .opencode/, .kilo/, .codex/, .gemini/antigravity-cli/, .pi/, .crush/) with only the artifacts relevant to its languages and workflow. Detects toolchains (Cargo.toml, package.json, pyproject.toml, Package.swift, *.csproj, go.mod, Gemfile, CMakeLists.txt, composer.json, DESCRIPTION, *.sas, Makefile.PL, .sql), fetches the matching subset from an org-configured GitHub source repo, renders every agent through the per-CLI renderer for every CLI the user installed for, and writes a .sync-manifest.json for idempotent re-runs. Hermes Agent has no per-repo skills directory and is skipped. Pi (pi.dev) and Crush (charmbracelet/crush) take repo-scope skills only — they install into <repo>/.agents/skills/ and <repo>/.crush/skills/ which the harness auto-discovers; repo-scope agent rendering is skipped for both (Crush has no file-based subagents; Pi does not read project agents by default). Modes: apply, --dry-run, --status, --prune. Accepts --for <cli>[,<cli>...] to override the CLI set. Ambient gh auth. Use when setting up a new repo, after adding/removing a language, or after adding a new CLI to your global install."
+description: "Provision a repo's per-CLI agent and skill directories (.claude/, .opencode/, .kilo/, .codex/, .gemini/antigravity-cli/, .pi/, .crush/, .goose/) with only the artifacts relevant to its languages and workflow. Detects toolchains (Cargo.toml, package.json, pyproject.toml, Package.swift, *.csproj, go.mod, Gemfile, CMakeLists.txt, composer.json, DESCRIPTION, *.sas, Makefile.PL, .sql), fetches the matching subset from an org-configured GitHub source repo, renders every agent through the per-CLI renderer for every CLI the user installed for, and writes a .sync-manifest.json for idempotent re-runs. Hermes Agent has no per-repo skills directory and is skipped. Pi (pi.dev) and Crush (charmbracelet/crush) take repo-scope skills only — they install into <repo>/.agents/skills/ and <repo>/.crush/skills/ which the harness auto-discovers; repo-scope agent rendering is skipped for both (Crush has no file-based subagents; Pi does not read project agents by default). Modes: apply, --dry-run, --status, --prune. Accepts --for <cli>[,<cli>...] to override the CLI set. Ambient gh auth. Use when setting up a new repo, after adding/removing a language, or after adding a new CLI to your global install."
 ---
 
 # Skill Sync
@@ -62,6 +62,7 @@ In the target repo, installs go under a per-CLI directory. The installer manifes
 | Pi (pi.dev) | `<repo>/.pi/` and `<repo>/.agents/skills/` (repo-scope skills only — see note) | — |
 | Hermes Agent | *(none — Hermes has no per-repo skills dir; skipped)* | — |
 | Crush | `<repo>/.crush/skills/` and `<repo>/.agents/skills/` (skills only — agents live in crush.json) | — |
+| goose | `<repo>/.goose/agents/` (always flat) and `<repo>/.agents/skills/` | `.md` |
 
 For each selected CLI the install shape is:
 
@@ -97,7 +98,7 @@ source:
   repo: your-org/ClaudeSkills           # GitHub owner/repo
   ref: main                             # branch, tag, or commit SHA (prefer a pinned tag)
 target_clis: []                         # optional. Empty = read from ~/.agent-skills/installer-manifest.json
-                                        # else comma-list of: claude, opencode, kilo, codex, agy, pi, cursor, crush, hermes
+                                        # else comma-list of: claude, opencode, kilo, codex, agy, pi, cursor, crush, hermes, goose
 allowlist: []                           # empty = every skill/agent in source is available
                                         # non-empty = only these directory names may be installed
 deny: []                                # always exclude these (takes precedence over allowlist)
@@ -116,7 +117,7 @@ auth:
    - If the user passed `--for <list>` on invocation, use that.
    - Else if config has `target_clis:` non-empty, use that.
    - Else read `~/.agent-skills/installer-manifest.json` and use the `clis` array from the most recent `install.sh` run.
-   - Else ask the user via `AskUserQuestion` (multi-select): "Which CLIs should I configure this repo for? claude / opencode / kilo / codex / agy / pi / cursor / crush".
+   - Else ask the user via `AskUserQuestion` (multi-select): "Which CLIs should I configure this repo for? claude / opencode / kilo / codex / agy / pi / cursor / crush / goose".
 3. If `auth.method: gh`, check `gh auth status` succeeds; if `ssh`, check `ssh -T git@github.com 2>&1 | grep -q 'successfully authenticated'`. If auth is missing, **stop** with an actionable message — do not prompt to store tokens.
 
 ### Step 2 — Detect the repo's toolchains and workflow signals
@@ -193,6 +194,7 @@ case "$cli" in
     cursor)   root="<repo>/.cursor" ;;
     pi)       root="<repo>/.pi"  ;;     # repo-scope skills only (handled below) — see note
     crush)    root="<repo>/.crush" ;;   # Crush has no subagents — skills only (handled below)
+    goose)    root="<repo>/.goose" ;;
     hermes)   continue ;;               # Hermes has no per-repo skills dir and no file agents — nothing to install
 esac
 
@@ -227,6 +229,12 @@ fi
 
 mkdir -p "$root/agents"
 
+# goose reads repo skills from the shared .agents/skills/, then renders agents below.
+if [ "$cli" = "goose" ]; then
+    mkdir -p "<repo>/.agents/skills"
+    rsync -a --delete "$CACHE/skills/repo-scope/<name>/" "<repo>/.agents/skills/<name>/"
+fi
+
 # Skills: Claude only (for now)
 if [ "$cli" = "claude" ]; then
     mkdir -p "$root/skills"
@@ -238,7 +246,8 @@ renderer="$CACHE/agents/renderers/$cli.sh"
 base="$CACHE/agents/base/repo-scope/<name>"
 ext=$(case "$cli" in codex) echo toml ;; *) echo md ;; esac)
 
-if [ -d "$base/references" ] || [ -d "$base/evals" ] || [ -f "$base/config.yaml" ]; then
+# goose loads only *.md directly in agents/; its renderer inlines references.
+if [ "$cli" != "goose" ] && { [ -d "$base/references" ] || [ -d "$base/evals" ] || [ -f "$base/config.yaml" ]; }; then
     # Directory form: render inside the bundled directory
     mkdir -p "$root/agents/<name>"
     "$renderer" "$base" > "$root/agents/<name>/<name>.$ext"
