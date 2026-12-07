@@ -64,7 +64,7 @@ fi
 REPO="${AGENT_SKILLS_REPO:-AI-Strategy-LLC/AgentSkills}"
 REF="${AGENT_SKILLS_REF:-main}"
 DEST="${AGENT_SKILLS_DEST:-}"                         # unset = each CLI uses its native root
-FOR_LIST="${AGENT_SKILLS_FOR:-}"                      # CSV: claude,opencode,kilo,codex,agy,pi,cursor,hermes
+FOR_LIST="${AGENT_SKILLS_FOR:-}"                      # CSV: claude,opencode,kilo,codex,agy,pi,cursor,hermes,goose
 FROM_LOCAL="${AGENT_SKILLS_FROM:-}"                   # local path containing ato/ (or being the ato/ folder)
 ACTION="install"
 ASSUME_YES=0
@@ -72,7 +72,7 @@ KEEP_CACHE=""
 
 MANIFEST_NAME="ato-installer-manifest.json"
 
-SUPPORTED_CLIS="claude opencode kilo codex agy pi cursor hermes"
+SUPPORTED_CLIS="claude opencode kilo codex agy pi cursor hermes goose"
 
 # ---- usage ----------------------------------------------------------------
 usage() {
@@ -92,6 +92,7 @@ Required:
                         hermes     → ~/.hermes/     (skills only)
                         pi         → ~/.pi/agent/   (agents need the subagent extension — see pi/README.md)
                         cursor     → ~/.cursor/     (rules-as-MDC)
+                        goose      → ~/.agents/     (skills and agents)
                       If omitted, a TTY prompt asks multi-select. In non-TTY
                       mode (e.g. pipe into sh -c) --for is required.
 
@@ -175,6 +176,8 @@ cli_root() {
         pi)       printf '%s/.pi/agent' "$HOME" ;;
         cursor)   printf '%s/.cursor' "$HOME" ;;
         hermes)   printf '%s/.hermes' "$HOME" ;;
+        # goose reads ~/.agents/agents/ on every OS.
+        goose)    printf '%s/.agents' "$HOME" ;;
         *) die "unknown CLI: $cli" ;;
     esac
 }
@@ -221,7 +224,7 @@ cli_skills_dir() {
     local cli="$1" bucket
     case "$cli" in
         claude)                                bucket=".claude/skills" ;;
-        opencode|kilo|codex|pi|cursor)          bucket=".agents/skills" ;;
+        opencode|kilo|codex|pi|cursor|goose)          bucket=".agents/skills" ;;
         # Antigravity reads ~/.gemini/antigravity-cli/skills/ reliably today;
         # ~/.agents/skills/ is documented but currently doesn't surface in
         # the CLI. Pin to the agy-specific path until that bug is fixed.
@@ -266,6 +269,7 @@ prompt_for_clis() {
         echo "  6) pi        → ~/.pi/agent/       (agents need the subagent extension)"
         echo "  7) cursor    → ~/.cursor/         (rules-as-MDC)"
         echo "  8) hermes    → ~/.hermes/         (skills only)"
+        echo "  9) goose     → ~/.agents/"
         printf 'Enter comma-separated numbers or names (e.g. "1,2" or "claude,opencode"): '
     } > "$tty"
     local ans; ans=$(tty_read) || return 1
@@ -283,7 +287,8 @@ prompt_for_clis() {
             6) mapped="${mapped:+$mapped,}pi" ;;
             7) mapped="${mapped:+$mapped,}cursor" ;;
             8) mapped="${mapped:+$mapped,}hermes" ;;
-            claude|opencode|kilo|codex|agy|pi|cursor|hermes) mapped="${mapped:+$mapped,}$t" ;;
+            9) mapped="${mapped:+$mapped,}goose" ;;
+            claude|opencode|kilo|codex|agy|pi|cursor|hermes|goose) mapped="${mapped:+$mapped,}$t" ;;
             *) echo "ignored: $t" > "$tty" ;;
         esac
     done
@@ -427,7 +432,7 @@ agent_is_dir_form() {
 # references/ subdirectory would never be read at all.
 cli_uses_flat_only() {
     case "$1" in
-        opencode|kilo|agy|cursor|pi) return 0 ;;
+        opencode|kilo|agy|cursor|pi|goose) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -551,6 +556,44 @@ install_skills_dedup() {
 }
 
 # ---- manifest I/O ---------------------------------------------------------
+# CLIs recorded in a manifest, space separated.
+manifest_clis() {
+    awk '/"clis":/ { sub(".*\\[",""); sub("\\].*",""); gsub(/[",]/," "); print; exit }' "$1"
+}
+
+# One CLI's block from the "installed" map, without its trailing comma.
+manifest_block() {
+    awk -v cli="$2" '
+        $0 ~ "^    \""cli"\": *[{]" { in_cli=1 }
+        in_cli && /^    }/ { print "    }"; exit }
+        in_cli { print }
+    ' "$1"
+}
+
+# Drop CLIs from the manifest after a partial uninstall, so a later uninstall
+# does not treat them as still using a shared skills directory.
+manifest_drop_clis() {
+    local mpath="$1" drop="$2" keep="" list="" blocks="" c
+    for c in $(manifest_clis "$mpath"); do
+        case " $drop " in *" $c "*) ;; *) keep="${keep:+$keep }$c" ;; esac
+    done
+    [ -n "$keep" ] || { rm -f "$mpath"; return 0; }
+    for c in $keep; do
+        list="${list:+$list,}\"$c\""
+        blocks="${blocks:+$blocks,
+}$(manifest_block "$mpath" "$c")"
+    done
+    {
+        awk -v list="$list" '
+            /"clis":/ { sub("\\[.*\\]", "[" list "]") }
+            { print }
+            /^  "installed": *[{]/ { exit }
+        ' "$mpath"
+        printf '%s\n  }\n}\n' "$blocks"
+    } > "$mpath.tmp"
+    mv "$mpath.tmp" "$mpath"
+}
+
 write_manifest() {
     local resolved_sha="$1"
     local src_skills="$ATO_ROOT/skills/global-scope"
@@ -600,6 +643,19 @@ write_manifest() {
         blocks="$blocks    }$trailing_comma\n"
     done
 
+    # Keep the record of CLIs installed by earlier runs. Without it, uninstall
+    # cannot see that they still use a shared skills directory.
+    local all_clis="$CLIS"
+    if [ -f "$mpath.old" ]; then
+        for cli in $(manifest_clis "$mpath.old"); do
+            case " $all_clis " in *" $cli "*) continue ;; esac
+            local old_block; old_block=$(manifest_block "$mpath.old" "$cli")
+            [ -n "$old_block" ] || continue
+            all_clis="$all_clis $cli"
+            blocks="${blocks%\\n},\n$old_block\n"
+        done
+    fi
+
     {
         printf '{\n'
         printf '  "version": 1,\n'
@@ -613,7 +669,7 @@ write_manifest() {
         printf '  "installer_version": 1,\n'
         printf '  "clis": ['
         local first=1
-        for cli in $CLIS; do
+        for cli in $all_clis; do
             if [ "$first" = 1 ]; then first=0; else printf ','; fi
             printf '"%s"' "$cli"
         done
@@ -752,7 +808,7 @@ uninstall() {
     if [ -z "$FOR_LIST" ]; then
         rm -f "$mpath"
     else
-        echo "Note: ATO manifest still lists uninstalled CLIs. Re-run install to regenerate."
+        manifest_drop_clis "$mpath" "$target_clis"
     fi
     echo "Removed."
 }
