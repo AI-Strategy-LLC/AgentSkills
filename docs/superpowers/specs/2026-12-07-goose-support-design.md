@@ -10,7 +10,8 @@ cannot nest. **Picked: A.**
 - CLI id `goose` in `install.sh`, `ato/install.sh` (including menus) and `install.ps1` help.
 - Skills: existing `~/.agents/skills/` bucket.
 - Agents: new `agents/renderers/goose.sh`, mirrored to `ato/` via `bin/sync-ato.sh`.
-  Flat `<name>.md` in `~/.config/goose/agents/` (honours `XDG_CONFIG_HOME`), frontmatter
+  Flat `<name>.md` in `~/.agents/agents/` (goose's documented global location, same path on
+  every OS; the config dir differs on Windows), frontmatter
   `name` + `description` only, references inlined (goose joins `cli_uses_flat_only`).
 - Per repo: `skill-sync` writes agents to `.goose/agents/` and skills to `.agents/skills/`.
   `skill-interview` lists goose.
